@@ -145,6 +145,16 @@ h1.page-title{font-size:22px;font-weight:700;margin-bottom:4px;}
 .tabs-sub button{flex:none;background:var(--surface2);border:1px solid var(--border);color:var(--ink2);padding:7px 13px;border-radius:100px;font-size:13px;font-weight:600;}
 .tabs-sub button.active{background:var(--accent);border-color:var(--accent);color:#fff;}
 
+.cal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;}
+.cal-header .bold{font-size:15px;}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;}
+.cal-weekday{text-align:center;font-size:10.5px;color:var(--muted);font-weight:600;padding-bottom:4px;}
+.cal-day{position:relative;aspect-ratio:1;display:flex;align-items:center;justify-content:center;border-radius:9px;font-size:13px;color:var(--ink2);background:var(--surface2);font-variant-numeric:proportional-nums;}
+.cal-day.empty{background:transparent;}
+.cal-day.has-session{background:var(--accent);color:#fff;font-weight:700;}
+.cal-day.today{box-shadow:inset 0 0 0 2px var(--ink);}
+.cal-count{position:absolute;bottom:2px;right:3px;font-size:8px;line-height:1;background:rgba(0,0,0,.35);border-radius:100px;padding:2px 3px;}
+
 .empty-state{text-align:center;padding:40px 20px;color:var(--muted);}
 .empty-state svg{width:40px;height:40px;margin-bottom:10px;opacity:.5;}
 
@@ -1271,9 +1281,12 @@ function renderProgress(opts){
   var html = '<h1 class="page-title">Progrès</h1><div class="tabs-sub">';
   html += '<button class="'+(mode==='exercise'?'active':'')+'" data-action="progress-mode" data-mode="exercise">Exercices</button>';
   html += '<button class="'+(mode==='body'?'active':'')+'" data-action="progress-mode" data-mode="body">Poids de corps</button>';
+  html += '<button class="'+(mode==='calendar'?'active':'')+'" data-action="progress-mode" data-mode="calendar">Calendrier</button>';
   html += '</div><div id="progress-body"></div>';
   el.innerHTML = html;
-  if(mode==='exercise') renderProgressExercise(); else renderBodyLog();
+  if(mode==='exercise') renderProgressExercise();
+  else if(mode==='calendar') renderCalendarView();
+  else renderBodyLog();
 }
 function renderProgressExercise(){
   var container = document.getElementById('progress-body');
@@ -1336,6 +1349,51 @@ function renderBodyLog(){
     });
     html += '</div>';
   }
+  container.innerHTML = html;
+}
+function monthLabel(y, m){
+  var months=['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+  return months[m]+' '+y;
+}
+function renderCalendarView(){
+  var container = document.getElementById('progress-body');
+  if(!state.calendarMonth){
+    var now = new Date();
+    state.calendarMonth = { y: now.getFullYear(), m: now.getMonth() };
+  }
+  var y = state.calendarMonth.y, m = state.calendarMonth.m;
+  var prefix = y+'-'+String(m+1).padStart(2,'0');
+
+  var byDate = {};
+  db.sessions.forEach(function(s){
+    if(s.status!=='done') return;
+    (byDate[s.date] = byDate[s.date] || []).push(s);
+  });
+  var monthSessionCount = 0;
+  Object.keys(byDate).forEach(function(d){ if(d.indexOf(prefix)===0) monthSessionCount += byDate[d].length; });
+
+  var firstOfMonth = new Date(y, m, 1);
+  var startOffset = (firstOfMonth.getDay()+6)%7;
+  var daysInMonth = new Date(y, m+1, 0).getDate();
+  var trailing = (7 - ((startOffset+daysInMonth)%7))%7;
+  var todayStrVal = todayStr();
+
+  var html = '<div class="card">';
+  html += '<div class="cal-header"><button class="btn btn-xs" data-action="calendar-prev-month">&lsaquo; préc.</button>';
+  html += '<div class="bold">'+monthLabel(y,m)+'</div>';
+  html += '<button class="btn btn-xs" data-action="calendar-next-month">suiv. &rsaquo;</button></div>';
+  html += '<div class="cal-grid">';
+  ['Lu','Ma','Me','Je','Ve','Sa','Di'].forEach(function(w){ html += '<div class="cal-weekday">'+w+'</div>'; });
+  for(var i=0;i<startOffset;i++){ html += '<div class="cal-day empty"></div>'; }
+  for(var d=1; d<=daysInMonth; d++){
+    var dateStr = prefix+'-'+String(d).padStart(2,'0');
+    var sessions = byDate[dateStr] || [];
+    var cls = 'cal-day' + (sessions.length?' has-session':'') + (dateStr===todayStrVal?' today':'');
+    html += '<div class="'+cls+'"'+(sessions.length?' data-action="calendar-open-day" data-date="'+dateStr+'"':'')+'>'+d+(sessions.length>1?'<span class="cal-count">'+sessions.length+'</span>':'')+'</div>';
+  }
+  for(var j=0;j<trailing;j++){ html += '<div class="cal-day empty"></div>'; }
+  html += '</div></div>';
+  html += '<p class="tiny muted" style="text-align:center;margin-top:2px;">'+plural(monthSessionCount,'séance')+' ce mois-ci.</p>';
   container.innerHTML = html;
 }
 
@@ -1639,6 +1697,35 @@ function handleExtraActions(action, t, card){
   else if(action==='save-history-set') saveHistorySetForm(t.dataset.session, parseInt(t.dataset.entry,10), parseInt(t.dataset.idx,10));
   else if(action==='delete-history-set') deleteHistorySet(t.dataset.session, parseInt(t.dataset.entry,10), parseInt(t.dataset.idx,10));
   else if(action==='progress-mode'){ renderProgress({mode:t.dataset.mode}); }
+  else if(action==='calendar-prev-month' || action==='calendar-next-month'){
+    if(!state.calendarMonth){ var n=new Date(); state.calendarMonth={y:n.getFullYear(),m:n.getMonth()}; }
+    state.calendarMonth.m += (action==='calendar-prev-month') ? -1 : 1;
+    if(state.calendarMonth.m<0){ state.calendarMonth.m=11; state.calendarMonth.y--; }
+    else if(state.calendarMonth.m>11){ state.calendarMonth.m=0; state.calendarMonth.y++; }
+    renderCalendarView();
+  }
+  else if(action==='calendar-open-day'){
+    var dateStr = t.dataset.date;
+    var daySessions = db.sessions.filter(function(s){ return s.status==='done' && s.date===dateStr; });
+    if(daySessions.length===1){
+      state.historyOpenSession = daySessions[0].id;
+      navigate('history');
+    } else if(daySessions.length>1){
+      var html = '<h2>'+fmtDateLong(dateStr)+'</h2><div class="col">';
+      daySessions.forEach(function(s){
+        var program = db.programs.find(function(p){ return p.id===s.programId; });
+        var day = program ? findDay(program, s.dayId) : null;
+        html += '<button class="btn btn-block" data-action="calendar-goto-session" data-id="'+s.id+'">'+esc(day?day.name:s.dayId)+'</button>';
+      });
+      html += '</div><button class="btn btn-ghost btn-block" style="margin-top:8px;" data-action="modal-close">Fermer</button>';
+      openModal(html);
+    }
+  }
+  else if(action==='calendar-goto-session'){
+    state.historyOpenSession = t.dataset.id;
+    closeModal();
+    navigate('history');
+  }
   else if(action==='add-bodyweight'){
     var dateVal = document.getElementById('bw-date').value || todayStr();
     var kg = fromDisplayWeight(document.getElementById('bw-weight').value);
